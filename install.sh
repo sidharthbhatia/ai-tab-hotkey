@@ -1,28 +1,38 @@
 #!/bin/bash
-# Build Claude Tab, install it to ~/Applications and start it at login.
+# Install or update Tab Hotkey for Claude Code into ~/Applications. No sudo needed.
 set -euo pipefail
 
-SRC="$(cd "$(dirname "$0")" && pwd)"
-LABEL="com.sidharthbhatia.claude-tab"
-APP="$HOME/Applications/Claude Tab.app"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+# Everything is inside main() so a half-downloaded script does nothing.
+main() {
+    local name="Tab Hotkey for Claude Code"
+    local bundle_id="com.sidharthbhatia.tab-hotkey"
+    local url="https://github.com/sidharthbhatia/tab-hotkey-for-claude-code/releases/latest/download/TabHotkey.zip"
+    local dest="$HOME/Applications/$name.app"
 
-mkdir -p "$APP/Contents/MacOS" "$HOME/Library/LaunchAgents"
-swiftc -O "$SRC/main.swift" -o "$APP/Contents/MacOS/claude-tab"
-cp "$SRC/Info.plist" "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP"
+    [ "$(uname)" = "Darwin" ] || { echo "This only works on macOS." >&2; exit 1; }
+    [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ] || { echo "macOS 13 or newer is needed." >&2; exit 1; }
 
-cat > "$PLIST" <<PLIST_END
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$APP/Contents/MacOS/claude-tab</string></array>
-  <key>RunAtLoad</key><true/>
-</dict></plist>
-PLIST_END
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    echo "Downloading $name..."
+    curl -fsSL "$url" -o "$tmp/app.zip"
+    ditto -x -k "$tmp/app.zip" "$tmp"
+    [ -d "$tmp/$name.app" ] || { echo "The download does not contain the app." >&2; exit 1; }
 
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-sleep 1
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "Installed. Allow Claude Tab in System Settings > Privacy & Security > Accessibility."
+    pkill -x tab-hotkey 2>/dev/null || true
+    if [ -d "$dest" ]; then
+        # A new build needs its permissions granted again; clear the stale entries.
+        tccutil reset Accessibility "$bundle_id" >/dev/null 2>&1 || true
+        tccutil reset AppleEvents "$bundle_id" >/dev/null 2>&1 || true
+        rm -rf "$dest"
+    fi
+    mkdir -p "$HOME/Applications"
+    mv "$tmp/$name.app" "$dest"
+    open "$dest"
+
+    echo "Installed. Follow the setup window, then press Control + Option + Command + C."
+    command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ] ||
+        echo "Note: Claude Code may not be installed yet. See https://claude.com/claude-code"
+}
+
+main "$@"

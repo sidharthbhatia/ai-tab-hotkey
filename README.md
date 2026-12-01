@@ -1,50 +1,62 @@
-# Claude Tab
+# Tab Hotkey for Claude Code
 
-A tiny macOS background app: press **Ctrl + Option + Cmd + C** in any app to open a new
-Terminal tab running `claude` ([Claude Code](https://claude.com/claude-code)).
-If Terminal is closed or has no visible window, it opens a new window instead.
+Press **Control + Option + Command + C** in any Mac app to open a new Terminal tab running
+[Claude Code](https://claude.com/claude-code). If Terminal is closed or has no visible window,
+it opens a new window instead.
 
-This is a personal project, not affiliated with or endorsed by Anthropic.
-
-## Requirements
-
-- macOS with Terminal.app (iTerm2 and other terminals are not supported)
-- Xcode Command Line Tools (`xcode-select --install`)
-- `claude` available in your Terminal shell
+A personal project, shared because it works for me. **Not affiliated with or endorsed by
+Anthropic.** "Claude" and "Claude Code" are Anthropic's names.
 
 ## Install
 
+You need macOS 13 or newer and Claude Code already installed. Paste this into Terminal:
+
 ```bash
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/sidharthbhatia/tab-hotkey-for-claude-code/main/install.sh | bash
 ```
 
-This builds `~/Applications/Claude Tab.app` and adds a LaunchAgent so it starts at login.
+A setup window opens. Then:
 
-Then:
+1. Turn on the app under **Accessibility** (needed to click Terminal's "New Tab" menu).
+2. Click **Allow Terminal Control** and allow both prompts.
+3. Press the shortcut.
 
-1. Turn on **Claude Tab** in System Settings > Privacy & Security > Accessibility.
-2. Press the shortcut, and click **Allow** if macOS asks to control Terminal or System Events.
+macOS requires you to grant these yourself; no installer can do it for you.
 
-The app is ad-hoc signed, so after rebuilding you may need to remove it from the
-Accessibility list and add it again.
+### What the command does
 
-## Change the shortcut
+It downloads the latest release from this repository, puts the app in `~/Applications` and opens
+it. No `sudo`. Read [install.sh](install.sh) first if you like; you should with any such command.
 
-Edit `kVK_ANSI_C` and the modifier mask in the `RegisterEventHotKey` call in `main.swift`,
-then run `./install.sh` again.
+The app is ad-hoc signed and not notarized by Apple. If you prefer, build it yourself (below).
+
+## Using it
+
+A terminal icon sits in the menu bar, with **Setup**, **Start at Login** (on by default),
+**Uninstall** and **Quit**.
+
+To update, run the install command again. You will need to grant the permissions again.
 
 ## Uninstall
 
+Choose **Uninstall…** from the menu bar icon.
+
+## Build from source
+
+Needs Xcode Command Line Tools (`xcode-select --install`).
+
 ```bash
-launchctl bootout "gui/$(id -u)/com.sidharthbhatia.claude-tab"
-rm ~/Library/LaunchAgents/com.sidharthbhatia.claude-tab.plist
-rm -r ~/Applications/"Claude Tab.app"
+./build.sh
 ```
+
+The app is written to `dist/`. Move it to `~/Applications` and open it. To change the shortcut,
+edit the `RegisterEventHotKey` call and the on-screen text in `main.swift`.
 
 ## Limitations
 
-The new tab is opened by clicking Terminal's **Shell > New Tab** menu, so it expects
-Terminal's menus to be in English.
+- Terminal.app only (not iTerm2 or other terminals).
+- Terminal's menus must be in English.
+- Tested on Apple Silicon. The Intel build compiles but has not been tried on an Intel Mac.
 
 ## License
 
