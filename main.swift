@@ -231,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add("Start at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         add("Uninstall…", #selector(uninstall))
         menu.addItem(.separator())
-        add("Quit", #selector(quit))
+        add("Quit \(appName)", #selector(quit))
     }
 
     @objc func quit() { NSApp.terminate(nil) }

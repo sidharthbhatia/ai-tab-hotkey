@@ -50,7 +50,7 @@ The app is ad-hoc signed and not notarized by Apple. If you prefer, build it you
 ## Using it
 
 A terminal icon sits in the menu bar: switch between tools, open **Setup**, toggle
-**Start at Login** (on by default), **Uninstall** or **Quit**.
+**Start at Login** (on by default), **Uninstall** or **Quit AI Tab Hotkey**.
 
 The start folder applies to tabs opened by the shortcut. If your shell has its own `claude` or
 `copilot` alias or function that changes folder, that wins.
