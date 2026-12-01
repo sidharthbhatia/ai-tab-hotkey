@@ -45,3 +45,7 @@ rm -r ~/Applications/"Claude Tab.app"
 
 The new tab is opened by clicking Terminal's **Shell > New Tab** menu, so it expects
 Terminal's menus to be in English.
+
+## License
+
+[MIT](LICENSE)
