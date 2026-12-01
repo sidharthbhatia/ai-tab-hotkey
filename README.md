@@ -1,29 +1,40 @@
-# Tab Hotkey for Claude Code
+# AI Tab Hotkey
 
 Press **Control + Option + Command + C** in any Mac app to open a new Terminal tab running
-[Claude Code](https://claude.com/claude-code). If Terminal is closed or has no visible window,
-it opens a new window instead.
+[Claude Code](https://claude.com/claude-code) or
+[GitHub Copilot CLI](https://github.com/github/copilot-cli), whichever you choose. If Terminal is
+closed or has no visible window, it opens a new window instead.
 
 A personal project, shared because it works for me. **Not affiliated with or endorsed by
-Anthropic.** "Claude" and "Claude Code" are Anthropic's names.
+Anthropic or GitHub.** Product names belong to their owners.
 
 ## Install
 
-You need macOS 13 or newer and Claude Code already installed. Paste this into Terminal:
+You need macOS 13 or newer. Paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sidharthbhatia/tab-hotkey-for-claude-code/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sidharthbhatia/ai-tab-hotkey/main/install.sh | bash
 ```
 
-A setup window opens. Then:
+A setup window opens:
 
 1. Turn on the app under **Accessibility** (needed to click Terminal's "New Tab" menu).
 2. Click **Allow Terminal Control** and allow both prompts.
-3. Press the shortcut.
+3. Choose **Claude Code** or **GitHub Copilot CLI**. If only one is installed, it is picked for you.
+4. Optionally choose the folder new sessions start in.
 
-macOS requires you to grant these yourself; no installer can do it for you.
+macOS requires you to grant permissions yourself; no installer can do it for you.
 
-### What the command does
+### If the command is not set up yet
+
+The app offers to set it up, and does nothing until you agree. It opens a Terminal window that runs
+the vendor's official installer (`claude.ai/install.sh` or `gh.io/copilot-install`) and, if the
+command still is not found, adds `~/.local/bin` to your PATH, keeping a backup of the settings file.
+See [setup-cli.sh](setup-cli.sh).
+
+Each tool needs its own account or subscription, and asks you to sign in on first use.
+
+### What the install command does
 
 It downloads the latest release from this repository, puts the app in `~/Applications` and opens
 it. No `sudo`. Read [install.sh](install.sh) first if you like; you should with any such command.
@@ -32,14 +43,17 @@ The app is ad-hoc signed and not notarized by Apple. If you prefer, build it you
 
 ## Using it
 
-A terminal icon sits in the menu bar, with **Setup**, **Start at Login** (on by default),
-**Uninstall** and **Quit**.
+A terminal icon sits in the menu bar: switch between tools, open **Setup**, toggle
+**Start at Login** (on by default), **Uninstall** or **Quit**.
+
+The start folder applies to tabs opened by the shortcut. If your shell has its own `claude` or
+`copilot` alias or function that changes folder, that wins.
 
 To update, run the install command again. You will need to grant the permissions again.
 
 ## Uninstall
 
-Choose **Uninstall…** from the menu bar icon.
+Choose **Uninstall…** from the menu bar icon. The CLIs and any PATH line added during setup stay.
 
 ## Build from source
 

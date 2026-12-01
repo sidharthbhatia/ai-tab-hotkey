@@ -1,24 +1,44 @@
-// Tab Hotkey for Claude Code: Ctrl+Option+Cmd+C opens a new Terminal tab and runs `claude`.
-// Not affiliated with or endorsed by Anthropic.
+// AI Tab Hotkey: Ctrl+Option+Cmd+C opens a new Terminal tab running Claude Code or GitHub Copilot CLI.
+// Not affiliated with or endorsed by Anthropic or GitHub.
 import Cocoa
 import Carbon.HIToolbox
 import ServiceManagement
 
-let appName = "Tab Hotkey for Claude Code"
+let appName = "AI Tab Hotkey"
 let shortcutName = "Control + Option + Command + C"
-let bundleID = "com.sidharthbhatia.tab-hotkey"
+let bundleID = "com.sidharthbhatia.ai-tab-hotkey"
 let terminalID = "com.apple.Terminal"
 let eventsID = "com.apple.systemevents"
 
-let openTabScript = """
+/// The CLIs this app can open. The raw value is the shell command.
+enum Tool: String, CaseIterable {
+    case claude, copilot
+    var title: String { self == .claude ? "Claude Code" : "GitHub Copilot CLI" }
+    var installerURL: String { self == .claude ? "https://claude.ai/install.sh" : "https://gh.io/copilot-install" }
+}
+
+enum ToolState { case ready, offPath, missing }
+
+func shellQuoted(_ text: String) -> String {
+    "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+}
+
+func appleScriptString(_ text: String) -> String {
+    "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+}
+
+/// AppleScript that runs `command` in a new Terminal tab (or window if there is none).
+func openTabScript(_ command: String) -> String {
+    let run = "do script " + appleScriptString(command)
+    return """
 if application "Terminal" is not running then
     tell application "Terminal"
         activate
         delay 1
         if (count windows) is 0 then
-            do script "claude"
+            \(run)
         else
-            do script "claude" in window 1
+            \(run) in window 1
         end if
     end tell
     return
@@ -26,7 +46,7 @@ end if
 tell application "Terminal"
     activate
     if (count (windows whose visible is true)) is 0 then
-        do script "claude"
+        \(run)
         return
     end if
     set oldTTY to tty of selected tab of front window
@@ -38,25 +58,26 @@ tell application "Terminal"
     repeat 30 times
         delay 0.1
         if tty of selected tab of front window is not oldTTY then
-            do script "claude" in selected tab of front window
+            \(run) in selected tab of front window
             return
         end if
     end repeat
 end tell
 error "The new tab did not open."
 """
+}
 
 func openSettings(_ pane: String) {
     let url = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
     NSWorkspace.shared.open(URL(string: url)!)
 }
 
-/// Is `claude` known to the user's shell? Runs an interactive login shell, so call off the main thread.
-func claudeIsInstalled() -> Bool {
+/// Is the command known to the user's shell? Runs an interactive login shell, so call off the main thread.
+func shellFinds(_ command: String) -> Bool {
     let task = Process()
     let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     task.executableURL = URL(fileURLWithPath: shell)
-    task.arguments = ["-ilc", "command -v claude"]
+    task.arguments = ["-ilc", "command -v \(command)"]
     task.standardInput = FileHandle.nullDevice
     task.standardOutput = FileHandle.nullDevice
     task.standardError = FileHandle.nullDevice
@@ -68,6 +89,12 @@ func claudeIsInstalled() -> Bool {
         return false
     }
     return task.terminationStatus == 0
+}
+
+func state(of tool: Tool) -> ToolState {
+    if shellFinds(tool.rawValue) { return .ready }
+    let local = NSHomeDirectory() + "/.local/bin/" + tool.rawValue
+    return FileManager.default.isExecutableFile(atPath: local) ? .offPath : .missing
 }
 
 /// Whether we may send Apple events to an app. The target has to be running for a real answer.
@@ -86,12 +113,22 @@ func launchQuietly(_ id: String, then: @escaping () -> Void) {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     var statusItem: NSStatusItem!
     var window: NSWindow?
     var timer: Timer?
     var hotKeyOK = false
-    var claudeFound: Bool?
+    var states: [Tool: ToolState] = [:]
+    var checking = false
+
+    var tool: Tool? {
+        get { UserDefaults.standard.string(forKey: "tool").flatMap(Tool.init) }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: "tool") }
+    }
+    var folder: String? {
+        get { UserDefaults.standard.string(forKey: "folder") }
+        set { UserDefaults.standard.set(newValue, forKey: "folder") }
+    }
     // Remembered, because macOS gives no answer while Terminal or System Events is not running.
     var automationAllowed = UserDefaults.standard.bool(forKey: "automationAllowed") {
         didSet { UserDefaults.standard.set(automationAllowed, forKey: "automationAllowed") }
@@ -99,7 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     let accessibilityLabel = NSTextField(wrappingLabelWithString: "")
     let automationLabel = NSTextField(wrappingLabelWithString: "")
-    let claudeLabel = NSTextField(wrappingLabelWithString: "")
+    let toolLabel = NSTextField(wrappingLabelWithString: "")
+    let toolPopup = NSPopUpButton()
+    let installButton = NSButton()
+    let folderLabel = NSTextField(wrappingLabelWithString: "")
     let hotKeyLabel = NSTextField(wrappingLabelWithString: "")
     let loginBox = NSButton(checkboxWithTitle: "Start at login", target: nil, action: nil)
 
@@ -113,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? SMAppService.mainApp.register()
             defaults.set(true, forKey: "didSetup")
         }
-        if firstRun || !AXIsProcessTrusted() || !hotKeyOK { showSetup() }
+        if firstRun || !AXIsProcessTrusted() || !hotKeyOK || tool == nil { showSetup() }
     }
 
     // Opening the app again (Finder, Spotlight) brings up the setup window.
@@ -141,8 +181,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openTab() {
+        // Nothing chosen yet: let the setup window sort it out.
+        guard let tool = tool else { return showSetup() }
+        var command = tool.rawValue
+        if let folder = folder {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
+                return showSetup()
+            }
+            command = "cd \(shellQuoted(folder)) && \(command)"
+        }
         var error: NSDictionary?
-        NSAppleScript(source: openTabScript)?.executeAndReturnError(&error)
+        NSAppleScript(source: openTabScript(command))?.executeAndReturnError(&error)
         guard let error = error else { return }
         NSLog("Could not open a tab: %@", error)
         let alert = NSAlert()
@@ -172,7 +222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = on ? .on : .off
             menu.addItem(item)
         }
-        add("New Claude Code Tab  (⌃⌥⌘C)", #selector(openTab))
+        add("New \(tool?.title ?? "AI") Tab  (⌃⌥⌘C)", #selector(openTab))
+        for each in Tool.allCases where states[each] == .ready || tool == each {
+            add("Use \(each.title)", each == .claude ? #selector(useClaude) : #selector(useCopilot), on: tool == each)
+        }
         menu.addItem(.separator())
         add("Setup…", #selector(showSetup))
         add("Start at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
@@ -203,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func uninstall() {
         let alert = NSAlert()
         alert.messageText = "Uninstall \(appName)?"
-        alert.informativeText = "This removes the login item and its permissions, and moves the app to the Trash. Claude Code itself is not touched."
+        alert.informativeText = "This removes the login item and its permissions, and moves the app to the Trash. Claude Code, Copilot CLI and your shell settings are not touched."
         alert.addButton(withTitle: "Uninstall")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
@@ -227,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showSetup() {
         if window == nil { buildWindow() }
         refresh()
-        checkClaude()
+        checkSetup()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         timer?.invalidate()
@@ -242,18 +295,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSButton(title: title, target: self, action: action)
         }
         let intro = NSTextField(wrappingLabelWithString:
-            "Press \(shortcutName) in any app to open a new Terminal tab running Claude Code. Finish the steps below once.")
+            "Press \(shortcutName) in any app to open a new Terminal tab running Claude Code or GitHub Copilot CLI. Finish the steps below once.")
+        toolPopup.target = self
+        toolPopup.action = #selector(pickTool)
+        installButton.bezelStyle = .rounded
+        installButton.target = self
+        installButton.action = #selector(installTool)
         loginBox.target = self
         loginBox.action = #selector(toggleLogin)
         let footer = NSTextField(wrappingLabelWithString:
-            "Then close this window and try the shortcut. The app stays in the menu bar. Not affiliated with Anthropic.")
+            "Then close this window and try the shortcut. The app stays in the menu bar. Not affiliated with Anthropic or GitHub.")
         footer.textColor = .secondaryLabelColor
 
         let views: [NSView] = [
             intro,
             accessibilityLabel, button("Open Accessibility Settings", #selector(askAccessibility)),
             automationLabel, button("Allow Terminal Control", #selector(askAutomation)),
-            claudeLabel, button("Check Again", #selector(checkClaude)),
+            toolLabel, toolPopup, installButton, button("Check Again", #selector(checkSetup)),
+            folderLabel, button("Choose Folder…", #selector(chooseFolder)),
+            button("Use Terminal's Default", #selector(clearFolder)),
             hotKeyLabel, loginBox, footer,
         ]
         let stack = NSStackView(views: views)
@@ -261,7 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        for index in [0, 2, 4, 6, 8] { stack.setCustomSpacing(18, after: views[index]) }
+        for index in [0, 2, 4, 8, 11, 13] { stack.setCustomSpacing(18, after: views[index]) }
         stack.translatesAutoresizingMaskIntoConstraints = false
         for case let label as NSTextField in views {
             label.preferredMaxLayoutWidth = 420
@@ -272,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = appName
         w.isReleasedWhenClosed = false
+        w.delegate = self
         let content = NSView()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -292,10 +353,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let trusted = AXIsProcessTrusted()
         accessibilityLabel.stringValue = "\(mark(trusted)) 1. Accessibility: turn on \(appName)."
         automationLabel.stringValue = "\(mark(automationAllowed)) 2. Automation: click the button, then click Allow for Terminal and System Events."
-        switch claudeFound {
-        case nil: claudeLabel.stringValue = "⏳ 3. Looking for Claude Code…"
-        case true?: claudeLabel.stringValue = "✅ 3. Claude Code is installed."
-        case false?: claudeLabel.stringValue = "⚠️ 3. The \"claude\" command was not found. Install Claude Code (claude.com/claude-code), then check again."
+        refreshTool()
+        folderLabel.stringValue = "4. Sessions start in: " + (folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "Terminal's default folder")
+        if let folder = folder, !FileManager.default.fileExists(atPath: folder) {
+            folderLabel.stringValue += "\n⚠️ That folder no longer exists. Choose another."
         }
         hotKeyLabel.stringValue = hotKeyOK
             ? "✅ Shortcut ready: \(shortcutName)"
@@ -324,8 +385,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func checkClaude() {
-        claudeFound = nil
+    func refreshTool() {
+        let titles = Tool.allCases.map { each -> String in
+            switch states[each] {
+            case .ready?: return each.title
+            case .offPath?: return each.title + " (not on PATH)"
+            case .missing?: return each.title + " (not installed)"
+            case nil: return each.title
+            }
+        }
+        let wanted = ["Choose…"] + titles
+        if toolPopup.itemTitles != wanted {
+            toolPopup.removeAllItems()
+            toolPopup.addItems(withTitles: wanted)
+        }
+        toolPopup.selectItem(at: tool.flatMap { Tool.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+
+        installButton.isHidden = true
+        if checking {
+            toolLabel.stringValue = "⏳ 3. Looking for Claude Code and Copilot CLI…"
+        } else if let tool = tool {
+            switch states[tool] {
+            case .ready?:
+                toolLabel.stringValue = "✅ 3. The shortcut opens \(tool.title)."
+            case .offPath?:
+                toolLabel.stringValue = "⚠️ 3. \(tool.title) is installed, but Terminal cannot find the \"\(tool.rawValue)\" command."
+                installButton.title = "Set Up Command…"
+                installButton.isHidden = false
+            default:
+                toolLabel.stringValue = "⚠️ 3. \(tool.title) is not installed."
+                installButton.title = "Install \(tool.title)…"
+                installButton.isHidden = false
+            }
+        } else {
+            toolLabel.stringValue = "⬜️ 3. Choose what the shortcut should open."
+        }
+    }
+
+    @objc func pickTool() {
+        let index = toolPopup.indexOfSelectedItem - 1
+        tool = Tool.allCases.indices.contains(index) ? Tool.allCases[index] : nil
+        refresh()
+    }
+
+    @objc func useClaude() { tool = .claude; refresh() }
+    @objc func useCopilot() { tool = .copilot; refresh() }
+
+    /// Asks first, then runs setup-cli.sh in a visible Terminal window.
+    @objc func installTool() {
+        guard let tool = tool,
+              let script = Bundle.main.path(forResource: "setup-cli", ofType: "sh") else { return }
+        let alert = NSAlert()
+        alert.messageText = "Set up the \"\(tool.rawValue)\" command?"
+        let install = states[tool] == .missing
+            ? "• Download and run the official installer from \(tool.installerURL)\n" : ""
+        alert.informativeText = "A Terminal window will:\n" + install
+            + "• If Terminal still cannot find the command, add ~/.local/bin to your PATH in your shell settings file (a backup is kept)."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let command = "/bin/bash \(shellQuoted(script)) \(tool.rawValue)"
+        var error: NSDictionary?
+        NSAppleScript(source: "tell application \"Terminal\"\nactivate\ndo script \(appleScriptString(command))\nend tell")?
+            .executeAndReturnError(&error)
+        if let error = error {
+            NSLog("Could not start setup: %@", error)
+            let failed = NSAlert()
+            failed.messageText = "Could not open Terminal"
+            failed.informativeText = "Finish step 2 first, then try again."
+            failed.runModal()
+        }
+    }
+
+    @objc func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use This Folder"
+        if let folder = folder { panel.directoryURL = URL(fileURLWithPath: folder) }
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        folder = url.path
+        refresh()
+    }
+
+    @objc func clearFolder() { folder = nil; refresh() }
+
+    // Re-check when the user comes back, for example after running the installer.
+    func windowDidBecomeKey(_ notification: Notification) { checkSetup() }
+
+    @objc func checkSetup() {
+        if checking { return }
+        checking = true
         refresh()
         // Refresh the Automation tick too, without prompting.
         let results = [terminalID, eventsID].map { automationStatus($0, ask: false) }
@@ -335,9 +488,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             automationAllowed = false
         }
         DispatchQueue.global().async {
-            let found = claudeIsInstalled()
+            let found = Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0, state(of: $0)) })
             DispatchQueue.main.async {
-                self.claudeFound = found
+                self.states = found
+                self.checking = false
+                // Only one installed: no need to ask.
+                let ready = Tool.allCases.filter { found[$0] == .ready }
+                if self.tool == nil && ready.count == 1 { self.tool = ready[0] }
                 self.refresh()
             }
         }
