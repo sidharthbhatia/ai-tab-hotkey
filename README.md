@@ -8,6 +8,12 @@ closed or has no visible window, it opens a new window instead.
 A personal project, shared because it works for me. **Not affiliated with or endorsed by
 Anthropic or GitHub.** Product names belong to their owners.
 
+<p>
+  <img src="docs/1-hero.png" width="32%" alt="Illustration: Control, Option, Command and C open a new Terminal tab running claude">
+  <img src="docs/2-setup.png" width="32%" alt="Illustration of the guided setup checklist">
+  <img src="docs/3-install.png" width="32%" alt="Install command, setup steps and requirements">
+</p>
+
 ## Install
 
 You need macOS 13 or newer. Paste this into Terminal:
