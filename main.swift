@@ -191,6 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
             command = "cd \(shellQuoted(folder)) && \(command)"
         }
+        // If this app was started from inside a Claude Code session, its environment carries that
+        // session's markers, and Claude Code would then refuse to save transcripts. Start clean.
+        command = "unset CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED 2>/dev/null; " + command
         var error: NSDictionary?
         NSAppleScript(source: openTabScript(command))?.executeAndReturnError(&error)
         guard let error = error else { return }
